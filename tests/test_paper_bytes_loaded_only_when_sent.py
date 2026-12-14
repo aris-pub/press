@@ -1,8 +1,8 @@
 """Paper HTML is read from the database only by requests that send it.
 
 Inline papers live in the html_content column, and some are over 10 MB. Every read of
-that column is Supabase egress, so the scroll page, archive files and "not modified"
-answers must not select it.
+that column is Supabase egress, so the scroll page, the metadata, the preview image,
+archive files and "not modified" answers must not select it.
 """
 
 from contextlib import contextmanager
@@ -87,6 +87,28 @@ async def test_scroll_page_does_not_read_or_send_the_paper(client, test_db, inli
 
     assert resp.status_code == 200
     assert MARKER not in resp.text
+    assert reads == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/2026/egress-test.json", "/2026/egress-test/v1.json"])
+async def test_metadata_does_not_read_or_send_the_paper(client, test_db, inline_scroll, path):
+    with html_content_reads(test_db) as reads:
+        resp = await client.get(path)
+
+    assert resp.status_code == 200
+    assert resp.json()["html_sha256"] == inline_scroll.content_hash
+    assert MARKER not in resp.text
+    assert reads == []
+
+
+@pytest.mark.asyncio
+async def test_preview_image_does_not_read_the_paper(client, test_db, inline_scroll):
+    with html_content_reads(test_db) as reads:
+        resp = await client.get(f"/scroll/{inline_scroll.url_hash}/og-image.png")
+
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "image/png"
     assert reads == []
 
 

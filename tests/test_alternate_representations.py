@@ -159,9 +159,8 @@ class TestMetadataJsonRoute:
         assert data["paper_url"].endswith("/2026/quantum-entanglement/paper")
         assert data["paper_version_url"].endswith("/2026/quantum-entanglement/v1/paper")
 
-        # Size / hash for the manuscript HTML
+        # Hash of the manuscript HTML
         assert data["html_sha256"] == scroll.content_hash
-        assert data["html_bytes"] == len(_BARE_HTML.encode("utf-8"))
 
     @pytest.mark.asyncio
     async def test_does_not_inline_html(self, client, test_db, user, subject):
