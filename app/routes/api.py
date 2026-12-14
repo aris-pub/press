@@ -10,10 +10,10 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import defer
 
 from app.database import get_db
 from app.models.scroll import Scroll, Subject
+from app.papers import load_paper
 
 router = APIRouter(prefix="/api/v1", tags=["api-v1"])
 
@@ -133,8 +133,7 @@ async def list_scrolls(
 
     rows = (
         await db.execute(
-            base.options(defer(Scroll.html_content))
-            .order_by(Scroll.published_at.desc().nullslast(), Scroll.created_at.desc())
+            base.order_by(Scroll.published_at.desc().nullslast(), Scroll.created_at.desc())
             .offset((page - 1) * per_page)
             .limit(per_page)
         )
@@ -158,7 +157,6 @@ async def get_scroll(url_hash: str, db: AsyncSession = Depends(get_db)):
     """Get detailed metadata for a single published scroll."""
     result = await db.execute(
         select(Scroll, Subject.name.label("subject_name"))
-        .options(defer(Scroll.html_content))
         .join(Subject)
         .where(Scroll.url_hash == url_hash, Scroll.status == "published")
     )
@@ -229,10 +227,9 @@ async def get_scroll_content(
 
     scroll, subject_name = row[0], row[1]
 
+    content = await load_paper(db, scroll.id)
     if format == "text":
-        content = _strip_html(scroll.html_content)
-    else:
-        content = scroll.html_content
+        content = _strip_html(content)
 
     return {
         "content": content,

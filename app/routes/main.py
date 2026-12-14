@@ -18,9 +18,16 @@ from app.auth.session import get_current_user_from_session
 from app.database import get_db
 from app.logging_config import get_logger, log_error, log_request
 from app.models.scroll import Scroll, Subject
+from app.papers import load_paper
 from app.templates_config import templates
 
 router = APIRouter()
+
+# The search query is written as SQL text, so it names the columns it returns. The paper
+# HTML is searched inside the database and is not one of them.
+_SEARCH_RESULT_COLUMNS = ", ".join(
+    f"p.{column.name}" for column in Scroll.__table__.columns if column.name != "html_content"
+)
 
 # Curated "Example scrolls" band shown under the hero. This is an editorial list,
 # not a DB query: each entry previews the scroll's real content (a live figure,
@@ -664,8 +671,10 @@ async def search_results(
         if is_postgresql:
             # Use hybrid approach: full-text search + partial matching for better UX
             # This gives us both semantic matching and partial word matching
-            search_sql = text("""
-                SELECT p.*, s.name as subject_name,
+            search_sql = text(
+                "SELECT "
+                + _SEARCH_RESULT_COLUMNS
+                + """, s.name as subject_name,
                     -- Calculate relevance scores
                     CASE WHEN (
                         to_tsvector('english', p.title) @@ plainto_tsquery('english', :query)
@@ -697,7 +706,8 @@ async def search_results(
                 )
                 ORDER BY fts_rank DESC, p.created_at DESC
                 LIMIT 50
-            """)
+            """
+            )
 
             search_results = await db.execute(search_sql, {"query": query})
             # Convert to the expected format
@@ -825,7 +835,10 @@ async def export_data(
     if format == "csv":
         return _export_csv(papers, filename)
     elif format == "json":
-        return _export_json(papers, include_content, filename)
+        contents = {}
+        if include_content:
+            contents = {row[0].id: await load_paper(db, row[0].id) for row in papers}
+        return _export_json(papers, contents, filename)
     elif format == "bibtex":
         return _export_bibtex(papers, filename)
 
@@ -885,8 +898,9 @@ def _export_csv(papers, filename):
     )
 
 
-def _export_json(papers, include_content, filename):
-    """Export papers as JSON format."""
+def _export_json(papers, contents, filename):
+    """Export papers as JSON format. `contents` maps a scroll id to its HTML, and is
+    empty when the export leaves the HTML out."""
     data = []
 
     for paper_row in papers:
@@ -908,9 +922,8 @@ def _export_json(papers, include_content, filename):
             "updated_at": paper.updated_at.isoformat(),
         }
 
-        # Include HTML content if requested
-        if include_content:
-            paper_data["html_content"] = paper.html_content
+        if paper.id in contents:
+            paper_data["html_content"] = contents[paper.id]
 
         data.append(paper_data)
 

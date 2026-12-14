@@ -22,7 +22,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 import sentry_sdk
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import defer, load_only, selectinload
+from sqlalchemy.orm import load_only, selectinload
 
 from app.auth.session import get_current_user_from_session
 from app.config import get_base_url
@@ -32,6 +32,7 @@ from app.integrations.doi_service import mint_doi_safe
 from app.logging_config import get_logger, log_error, log_preview_event, log_request
 from app.models.scroll import Scroll, Subject
 from app.paper_bridge import inject_bridge, paper_etag
+from app.papers import load_paper
 from app.sentry_config import report_rapid_uploads, report_storage_threshold
 from app.templates_config import templates
 from app.upload import HTMLProcessor
@@ -523,9 +524,7 @@ async def view_scroll(request: Request, identifier: str, db: AsyncSession = Depe
     # Find scroll by content-addressable hash only (no legacy preview_id support)
     result = await db.execute(
         select(Scroll)
-        .options(
-            selectinload(Scroll.subject), selectinload(Scroll.user), defer(Scroll.html_content)
-        )
+        .options(selectinload(Scroll.subject), selectinload(Scroll.user))
         .where(
             Scroll.url_hash == identifier,
             Scroll.status == "published",
@@ -710,12 +709,6 @@ def _if_none_match_hit(request: Request, etag: str) -> bool:
 _PAPER_ROBOTS = "noindex, indexifembedded"
 
 
-async def _load_paper(db: AsyncSession, scroll: Scroll) -> str:
-    """Read the paper column on its own. Callers load the scroll without it."""
-    result = await db.execute(select(Scroll.html_content).where(Scroll.id == scroll.id))
-    return result.scalar_one()
-
-
 async def _paper_bare_response(scroll: Scroll, request: Request, db: AsyncSession) -> Response:
     """Return a Response wrapping the bare manuscript HTML.
 
@@ -749,7 +742,7 @@ async def _inline_paper_response(
         if _if_none_match_hit(request, etag):
             return Response(status_code=304, headers=headers)
     return Response(
-        content=inject_bridge(await _load_paper(db, scroll)),
+        content=inject_bridge(await load_paper(db, scroll.id)),
         media_type="text/html",
         headers=headers,
     )
@@ -758,13 +751,11 @@ async def _inline_paper_response(
 async def _lookup_year_slug(db: AsyncSession, year: int, slug: str, version: int | None = None):
     """Look up a published scroll by year/slug, optionally pinned to a version.
 
-    The paper HTML is not loaded. Routes that send it call _load_paper.
+    The paper HTML is not loaded. Routes that send it call load_paper.
     """
     q = (
         select(Scroll)
-        .options(
-            selectinload(Scroll.subject), selectinload(Scroll.user), defer(Scroll.html_content)
-        )
+        .options(selectinload(Scroll.subject), selectinload(Scroll.user))
         .where(
             Scroll.publication_year == year,
             Scroll.slug == slug,
@@ -852,9 +843,7 @@ async def view_scroll_by_year_slug_version(
 
     result = await db.execute(
         select(Scroll)
-        .options(
-            selectinload(Scroll.subject), selectinload(Scroll.user), defer(Scroll.html_content)
-        )
+        .options(selectinload(Scroll.subject), selectinload(Scroll.user))
         .where(
             Scroll.publication_year == year,
             Scroll.slug == slug,
@@ -910,9 +899,7 @@ async def view_scroll_by_year_slug(
 
     result = await db.execute(
         select(Scroll)
-        .options(
-            selectinload(Scroll.subject), selectinload(Scroll.user), defer(Scroll.html_content)
-        )
+        .options(selectinload(Scroll.subject), selectinload(Scroll.user))
         .where(
             Scroll.publication_year == year,
             Scroll.slug == slug,
@@ -967,7 +954,7 @@ async def get_og_image(
     """Generate an OpenGraph preview image for a published scroll."""
     result = await db.execute(
         select(Scroll)
-        .options(selectinload(Scroll.subject), defer(Scroll.html_content))
+        .options(selectinload(Scroll.subject))
         .where(Scroll.url_hash == url_hash, Scroll.status == "published")
     )
     scroll = result.scalar_one_or_none()
@@ -1097,9 +1084,7 @@ def _content_domain_redirect(request: Request, scroll: Scroll, path: str = "") -
 
 async def _verify_scroll_access(request: Request, url_hash: str, db: AsyncSession) -> Scroll:
     """Look up a scroll by url_hash and verify access. Raises HTTPException on failure."""
-    result = await db.execute(
-        select(Scroll).options(defer(Scroll.html_content)).where(Scroll.url_hash == url_hash)
-    )
+    result = await db.execute(select(Scroll).where(Scroll.url_hash == url_hash))
     scroll = result.scalar_one_or_none()
     if not scroll:
         raise HTTPException(status_code=404, detail="Scroll not found")
@@ -1154,7 +1139,7 @@ async def download_paper(request: Request, url_hash: str, db: AsyncSession = Dep
     except UnicodeEncodeError:
         disposition = f"attachment; filename*=UTF-8''{quote(filename)}"
     return Response(
-        content=await _load_paper(db, scroll),
+        content=await load_paper(db, scroll.id),
         media_type="text/html",
         headers={
             "Content-Disposition": disposition,
@@ -1601,7 +1586,7 @@ async def upload_form(
                     existing_scroll = result.scalar_one_or_none()
 
                     if existing_scroll:
-                        html_content = existing_scroll.html_content
+                        html_content = await load_paper(db, existing_scroll.id)
                         original_filename = existing_scroll.original_filename
                     else:
                         raise ValueError("HTML file is required")
@@ -1618,7 +1603,7 @@ async def upload_form(
                     parent_scroll = result.scalar_one_or_none()
 
                     if parent_scroll:
-                        html_content = parent_scroll.html_content
+                        html_content = await load_paper(db, parent_scroll.id)
                         original_filename = parent_scroll.original_filename
                     else:
                         raise ValueError("HTML file is required")
@@ -2484,7 +2469,7 @@ async def get_raw_content(request: Request, identifier: str, db: AsyncSession = 
     if scroll.url_hash:
         try:
             # Process the stored HTML content to create tar
-            normalized_content, tar_data = process_html_content(scroll.html_content)
+            normalized_content, tar_data = process_html_content(await load_paper(db, scroll.id))
 
             log_preview_event(
                 "view_raw",

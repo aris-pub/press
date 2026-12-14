@@ -18,6 +18,7 @@ from app.integrations.zenodo import (
 from app.logging_config import get_logger
 from app.models.scroll import Scroll
 from app.models.user import ORCID_PATTERN, User
+from app.papers import load_paper
 from app.upload.authorship import name_key as _name_key
 
 # Must match the upload_type and publication_type that create_deposit sends.
@@ -209,7 +210,7 @@ class DOIService:
             await db.commit()
 
             # Upload HTML content to Zenodo
-            html_bytes = scroll.html_content.encode("utf-8")
+            html_bytes = (await load_paper(db, scroll.id)).encode("utf-8")
             await self.zenodo.upload_file(
                 bucket_url=deposit.bucket_url,
                 filename=f"{scroll.url_hash}.html",

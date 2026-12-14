@@ -3,7 +3,8 @@
 Inline papers live in the html_content column, and some are over 10 MB. Every read of
 that column is Supabase egress, so the scroll page, the metadata, the preview image,
 the API's list and detail answers, archive files and "not modified" answers must not
-select it.
+select it. The column is never loaded with a scroll, and app.papers.load_paper is the
+only reader.
 """
 
 from contextlib import contextmanager
@@ -11,10 +12,12 @@ from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event
+from sqlalchemy import event, select
+from sqlalchemy.exc import InvalidRequestError
 
 from app.models.scroll import Scroll
 from app.paper_bridge import paper_etag
+from app.papers import load_paper
 from app.storage.memory import InMemoryStorage
 from tests.conftest import create_content_addressable_scroll
 
@@ -78,6 +81,21 @@ async def archive_scroll(test_db, test_user, test_subject):
     test_db.expunge_all()
     with patch("app.storage.get_storage", return_value=storage):
         yield scroll
+
+
+@pytest.mark.asyncio
+async def test_a_loaded_scroll_does_not_carry_the_paper(test_db, inline_scroll):
+    with html_content_reads(test_db) as reads:
+        scroll = (await test_db.execute(select(Scroll))).scalar_one()
+
+    assert reads == []
+    with pytest.raises(InvalidRequestError):
+        scroll.html_content
+
+
+@pytest.mark.asyncio
+async def test_load_paper_returns_the_paper(test_db, inline_scroll):
+    assert await load_paper(test_db, inline_scroll.id) == PAPER
 
 
 @pytest.mark.asyncio

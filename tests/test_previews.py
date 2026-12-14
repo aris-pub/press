@@ -4,6 +4,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 
 from app.models.scroll import Scroll, Subject
+from app.papers import load_paper
 from tests.conftest import create_content_addressable_scroll
 
 
@@ -194,7 +195,7 @@ async def test_paper_route_renders_html(client: AsyncClient, test_db, test_user)
     assert response.headers["content-type"] == "text/html; charset=utf-8"
 
     # Should return raw HTML content
-    assert preview.html_content in response.text
+    assert await load_paper(test_db, preview.id) in response.text
 
     # Should NOT include Press template elements
     assert "Scroll Press" not in response.text
@@ -422,12 +423,13 @@ async def test_upload_form_with_file_content_integration(
     assert scroll.content_hash is not None
 
     # Verify the HTML content was preserved (JavaScript was removed for security)
-    assert "Advanced Machine Learning Techniques" in scroll.html_content
-    assert "font-family: 'Times New Roman'" in scroll.html_content
-    assert "<h2>Introduction</h2>" in scroll.html_content
-    assert "<h2>Methodology</h2>" in scroll.html_content
-    assert "<h2>Results</h2>" in scroll.html_content
-    assert "<h2>Conclusion</h2>" in scroll.html_content
+    paper = await load_paper(test_db, scroll.id)
+    assert "Advanced Machine Learning Techniques" in paper
+    assert "font-family: 'Times New Roman'" in paper
+    assert "<h2>Introduction</h2>" in paper
+    assert "<h2>Methodology</h2>" in paper
+    assert "<h2>Results</h2>" in paper
+    assert "<h2>Conclusion</h2>" in paper
 
 
 async def test_upload_form_file_validation_server_side(authenticated_client: AsyncClient, test_db):
