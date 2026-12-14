@@ -2,7 +2,8 @@
 
 Inline papers live in the html_content column, and some are over 10 MB. Every read of
 that column is Supabase egress, so the scroll page, the metadata, the preview image,
-archive files and "not modified" answers must not select it.
+the API's list and detail answers, archive files and "not modified" answers must not
+select it.
 """
 
 from contextlib import contextmanager
@@ -100,6 +101,26 @@ async def test_metadata_does_not_read_or_send_the_paper(client, test_db, inline_
     assert resp.json()["html_sha256"] == inline_scroll.content_hash
     assert MARKER not in resp.text
     assert reads == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/api/v1/scrolls", "/api/v1/scrolls/{hash}"])
+async def test_api_metadata_does_not_read_or_send_the_paper(client, test_db, inline_scroll, path):
+    with html_content_reads(test_db) as reads:
+        resp = await client.get(path.format(hash=inline_scroll.url_hash))
+
+    assert resp.status_code == 200
+    assert "Egress Test" in resp.text
+    assert MARKER not in resp.text
+    assert reads == []
+
+
+@pytest.mark.asyncio
+async def test_api_content_still_sends_the_paper(client, inline_scroll):
+    resp = await client.get(f"/api/v1/scrolls/{inline_scroll.url_hash}/content")
+
+    assert resp.status_code == 200
+    assert MARKER in resp.json()["content"]
 
 
 @pytest.mark.asyncio
