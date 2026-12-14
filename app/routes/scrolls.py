@@ -644,9 +644,6 @@ def _scroll_to_json_dict(scroll, base_url: str) -> dict:
     paper_versioned = f"/{scroll.publication_year}/{scroll.slug}/v{scroll.version}/paper"
     canonical = scroll.canonical_url
     versioned = scroll.version_url
-    html_bytes = None
-    if scroll.storage_type != "archive" and scroll.html_content is not None:
-        html_bytes = len(scroll.html_content.encode("utf-8"))
     return {
         "title": scroll.title,
         "authors": scroll.authors,
@@ -667,7 +664,6 @@ def _scroll_to_json_dict(scroll, base_url: str) -> dict:
         "paper_version_url": f"{base_url}{paper_versioned}",
         "html_url": f"{base_url}{paper_path}",
         "html_sha256": scroll.content_hash,
-        "html_bytes": html_bytes,
         "cite_as": {
             "bibtex": _make_bibtex(scroll, base_url),
             "csl_json": _make_csl_json(scroll, base_url),
@@ -759,16 +755,16 @@ async def _inline_paper_response(
     )
 
 
-async def _lookup_year_slug(
-    db: AsyncSession, year: int, slug: str, version: int | None = None, with_paper: bool = True
-):
-    """Look up a published scroll by year/slug, optionally pinned to a version."""
-    options = [selectinload(Scroll.subject), selectinload(Scroll.user)]
-    if not with_paper:
-        options.append(defer(Scroll.html_content))
+async def _lookup_year_slug(db: AsyncSession, year: int, slug: str, version: int | None = None):
+    """Look up a published scroll by year/slug, optionally pinned to a version.
+
+    The paper HTML is not loaded. Routes that send it call _load_paper.
+    """
     q = (
         select(Scroll)
-        .options(*options)
+        .options(
+            selectinload(Scroll.subject), selectinload(Scroll.user), defer(Scroll.html_content)
+        )
         .where(
             Scroll.publication_year == year,
             Scroll.slug == slug,
@@ -806,7 +802,7 @@ def _json_metadata_response(scroll: Scroll, request: Request) -> Response:
 async def get_paper_bare_year_slug_version(
     request: Request, year: int, slug: str, version: int, db: AsyncSession = Depends(get_db)
 ):
-    scroll = await _lookup_year_slug(db, year, slug, version, with_paper=False)
+    scroll = await _lookup_year_slug(db, year, slug, version)
     if not scroll:
         raise HTTPException(status_code=404, detail="Scroll not found")
     return await _paper_bare_response(scroll, request, db)
@@ -826,7 +822,7 @@ async def get_scroll_metadata_year_slug_version(
 async def get_paper_bare_year_slug(
     request: Request, year: int, slug: str, db: AsyncSession = Depends(get_db)
 ):
-    scroll = await _lookup_year_slug(db, year, slug, with_paper=False)
+    scroll = await _lookup_year_slug(db, year, slug)
     if not scroll:
         raise HTTPException(status_code=404, detail="Scroll not found")
     return await _paper_bare_response(scroll, request, db)
@@ -971,7 +967,7 @@ async def get_og_image(
     """Generate an OpenGraph preview image for a published scroll."""
     result = await db.execute(
         select(Scroll)
-        .options(selectinload(Scroll.subject))
+        .options(selectinload(Scroll.subject), defer(Scroll.html_content))
         .where(Scroll.url_hash == url_hash, Scroll.status == "published")
     )
     scroll = result.scalar_one_or_none()
