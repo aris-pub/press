@@ -10,6 +10,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.database import get_db
 from app.models.scroll import Scroll, Subject
@@ -127,12 +128,13 @@ async def list_scrolls(
     if subject:
         base = base.where(Subject.name == subject)
 
-    count_q = select(func.count()).select_from(base.subquery())
+    count_q = select(func.count()).select_from(base.with_only_columns(Scroll.id).subquery())
     total = (await db.execute(count_q)).scalar() or 0
 
     rows = (
         await db.execute(
-            base.order_by(Scroll.published_at.desc().nullslast(), Scroll.created_at.desc())
+            base.options(defer(Scroll.html_content))
+            .order_by(Scroll.published_at.desc().nullslast(), Scroll.created_at.desc())
             .offset((page - 1) * per_page)
             .limit(per_page)
         )
@@ -156,6 +158,7 @@ async def get_scroll(url_hash: str, db: AsyncSession = Depends(get_db)):
     """Get detailed metadata for a single published scroll."""
     result = await db.execute(
         select(Scroll, Subject.name.label("subject_name"))
+        .options(defer(Scroll.html_content))
         .join(Subject)
         .where(Scroll.url_hash == url_hash, Scroll.status == "published")
     )
