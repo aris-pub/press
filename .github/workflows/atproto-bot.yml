@@ -2,8 +2,9 @@ name: Aris atproto bot
 
 on:
   schedule:
-    # Hourly. A newly minted DOI gets its records within the hour.
-    - cron: '7 * * * *'
+    # Once a day. Each run requests every paper's .json from the live site, and each of
+    # those requests is Supabase egress. A newly minted DOI gets its records within a day.
+    - cron: '7 3 * * *'
   workflow_dispatch:
     inputs:
       post:
