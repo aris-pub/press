@@ -31,7 +31,7 @@ from app.emails.service import get_email_service
 from app.integrations.doi_service import mint_doi_safe
 from app.logging_config import get_logger, log_error, log_preview_event, log_request
 from app.models.scroll import Scroll, Subject
-from app.paper_bridge import inject_bridge, paper_etag
+from app.paper_bridge import paper_etag, prepare_paper_html
 from app.papers import load_paper
 from app.sentry_config import report_rapid_uploads, report_storage_threshold
 from app.templates_config import templates
@@ -737,12 +737,12 @@ async def _inline_paper_response(
         "Cache-Control": _cache_control(scroll, published_cache),
     }
     if scroll.content_hash:
-        etag = paper_etag(scroll.content_hash)
+        etag = paper_etag(scroll.content_hash, scroll.url_hash)
         headers["ETag"] = etag
         if _if_none_match_hit(request, etag):
             return Response(status_code=304, headers=headers)
     return Response(
-        content=inject_bridge(await load_paper(db, scroll.id)),
+        content=prepare_paper_html(await load_paper(db, scroll.id), scroll.url_hash),
         media_type="text/html",
         headers=headers,
     )
@@ -1053,7 +1053,7 @@ def _archive_file_response(scroll: Scroll, path: str, data: bytes) -> Response:
     }
     media_type = ARCHIVE_FILE_TYPES.get(extension)
     if media_type == "text/html":
-        data = inject_bridge(data)
+        data = prepare_paper_html(data, scroll.url_hash)
         headers["Cache-Control"] = _cache_control(scroll, _HTML_CACHE)
         headers["Content-Security-Policy"] = _PAPER_CSP
     if media_type is None:
@@ -1177,7 +1177,7 @@ async def get_archive_entry_point(
         raise HTTPException(status_code=404, detail="Entry point not found in storage")
 
     return Response(
-        content=inject_bridge(data),
+        content=prepare_paper_html(data, scroll.url_hash),
         media_type="text/html",
         headers={
             "X-Frame-Options": "SAMEORIGIN",
@@ -1185,7 +1185,7 @@ async def get_archive_entry_point(
             "X-Robots-Tag": _PAPER_ROBOTS,
             "Access-Control-Allow-Origin": "*",
             "Cache-Control": _cache_control(scroll, _HTML_CACHE),
-            "ETag": paper_etag(scroll.content_hash),
+            "ETag": paper_etag(scroll.content_hash, scroll.url_hash),
         },
     )
 

@@ -1,12 +1,15 @@
 """Add Press's bridge script to paper HTML as it is served (prs-2m6, step 3).
 
 The stored upload is never changed. The script is added on the way out, right after the
-first <head>, <html> or doctype tag, so it runs before any author script.
+first <head>, <html> or doctype tag, so it runs before any author script. Routes call
+prepare_paper_html, which also pins the stylesheet of old RSM papers.
 """
 
 import hashlib
 from pathlib import Path
 import re
+
+from app.rsm_stylesheet_pins import PINNED_RSM_COMMITS, pin_rsm_stylesheet
 
 _SOURCE = (Path(__file__).parent.parent / "static/js/paper-bridge.js").read_bytes()
 
@@ -36,6 +39,16 @@ def inject_bridge(html: bytes | str) -> bytes:
     return data[:start] + BRIDGE_SCRIPT + data[start:]
 
 
-def paper_etag(content_hash: str) -> str:
-    """The tag changes when the bridge does, so caches fetch the paper again."""
-    return f'"{content_hash}.{BRIDGE_VERSION}"'
+def prepare_paper_html(html: bytes | str, url_hash: str | None = None) -> bytes:
+    """Paper HTML as Press serves it: an old RSM paper gets its pinned stylesheet
+    (app/rsm_stylesheet_pins.py), and every paper gets the bridge script."""
+    data = html.encode() if isinstance(html, str) else html
+    return inject_bridge(pin_rsm_stylesheet(data, url_hash))
+
+
+def paper_etag(content_hash: str, url_hash: str | None = None) -> str:
+    """The tag changes when the bridge does, and when the paper's stylesheet pin is added
+    or moved, so caches fetch the paper again."""
+    pin = PINNED_RSM_COMMITS.get(url_hash)
+    version = f"{BRIDGE_VERSION}.{pin[:12]}" if pin else BRIDGE_VERSION
+    return f'"{content_hash}.{version}"'
