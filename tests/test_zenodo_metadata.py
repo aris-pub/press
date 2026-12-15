@@ -17,6 +17,7 @@ from app.integrations.doi_service import (
     press_link_paragraph,
 )
 from app.integrations.zenodo import ZenodoClient, ZenodoConfig, ZenodoDeposit
+from app.models.scroll import Scroll
 from app.models.user import User
 from scripts.backfill_zenodo_metadata import backfill
 from tests.conftest import create_content_addressable_scroll
@@ -199,6 +200,25 @@ class TestMintDoi:
             deposit_id=1, doi="10.5281/zenodo.1", doi_url="u", bucket_url="b", status="published"
         )
         return zenodo
+
+    @pytest.mark.asyncio
+    async def test_deposit_uploads_the_paper_exactly_as_stored(
+        self, test_db, test_user, test_subject
+    ):
+        paper = "<!DOCTYPE html><html><body><h1>Deposited</h1><p>Zenodo copy</p></body></html>"
+        scroll = await create_content_addressable_scroll(
+            test_db, test_user, test_subject, html_content=paper
+        )
+        # The DOI job loads the scroll in its own session, so nothing is in memory.
+        test_db.expunge_all()
+        scroll = await test_db.get(Scroll, scroll.id)
+        zenodo = self._zenodo()
+
+        assert await DOIService(zenodo).mint_doi_for_scroll(scroll, test_db, uploader=test_user)
+
+        zenodo.upload_file.assert_awaited_once_with(
+            bucket_url="b", filename=f"{scroll.url_hash}.html", content=paper.encode("utf-8")
+        )
 
     @pytest.mark.asyncio
     async def test_deposit_gets_hash_url_and_uploader_orcid(

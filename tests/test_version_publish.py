@@ -737,6 +737,11 @@ class TestMetadataOnlyRevision:
         # Should succeed (redirect to preview) -- not 422 "HTML file is required"
         assert resp.status_code == 303
 
+        result = await test_db.execute(select(Scroll).where(Scroll.title == "Updated Title Only"))
+        v2 = result.scalar_one()
+        assert v2.id != v1.id
+        assert await load_paper(test_db, v2.id) == await load_paper(test_db, v1.id)
+
     async def test_revision_without_file_and_no_revises_still_requires_file(
         self, authenticated_client, test_user, test_subject, test_db
     ):
