@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.scroll import Scroll
+from app.papers import load_paper
 
 
 @pytest.mark.asyncio
@@ -78,7 +79,7 @@ async def test_resubmit_without_file_uses_existing_html(
 
     assert scroll is not None
     assert scroll.title == "Updated Title"
-    assert scroll.html_content == original_html.decode("utf-8")
+    assert await load_paper(test_db, scroll.id) == original_html.decode("utf-8")
 
 
 @pytest.mark.asyncio
@@ -135,8 +136,9 @@ async def test_resubmit_with_new_file_replaces_html(
     scroll = result.scalar_one_or_none()
 
     assert scroll is not None
-    assert scroll.html_content == new_html.decode("utf-8")
-    assert scroll.html_content != original_html.decode("utf-8")
+    paper = await load_paper(test_db, scroll.id)
+    assert paper == new_html.decode("utf-8")
+    assert paper != original_html.decode("utf-8")
 
 
 @pytest.mark.asyncio

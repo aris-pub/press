@@ -3,18 +3,23 @@
 Inline papers live in the html_content column, and some are over 10 MB. Every read of
 that column is Supabase egress, so the scroll page, the metadata, the preview image,
 the API's list and detail answers, archive files and "not modified" answers must not
-select it.
+select it. The column is never loaded with a scroll, and app.papers.load_paper is the
+only reader.
 """
 
+import ast
 from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event
+from sqlalchemy import event, select
+from sqlalchemy.exc import InvalidRequestError
 
 from app.models.scroll import Scroll
 from app.paper_bridge import paper_etag
+from app.papers import load_paper
 from app.storage.memory import InMemoryStorage
 from tests.conftest import create_content_addressable_scroll
 
@@ -37,6 +42,29 @@ def html_content_reads(test_db):
         yield reads
     finally:
         event.remove(engine, "before_cursor_execute", record)
+
+
+@contextmanager
+def statements_returning_the_paper(test_db):
+    """Collect the column names of every statement whose result includes html_content.
+
+    This looks at what the database sends back, so a statement that only searches the
+    column is not counted. load_paper returns the column alone, so its entry is
+    ["html_content"].
+    """
+    engine = test_db.bind.sync_engine
+    returned = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        columns = [column[0] for column in cursor.description or []]
+        if any("html_content" in column for column in columns):
+            returned.append(columns)
+
+    event.listen(engine, "after_cursor_execute", record)
+    try:
+        yield returned
+    finally:
+        event.remove(engine, "after_cursor_execute", record)
 
 
 @pytest_asyncio.fixture
@@ -78,6 +106,108 @@ async def archive_scroll(test_db, test_user, test_subject):
     test_db.expunge_all()
     with patch("app.storage.get_storage", return_value=storage):
         yield scroll
+
+
+@pytest.mark.asyncio
+async def test_a_loaded_scroll_does_not_carry_the_paper(test_db, inline_scroll):
+    with html_content_reads(test_db) as reads:
+        scroll = (await test_db.execute(select(Scroll))).scalar_one()
+
+    assert reads == []
+    with pytest.raises(InvalidRequestError):
+        scroll.html_content
+
+
+@pytest.mark.asyncio
+async def test_load_paper_returns_the_paper(test_db, inline_scroll):
+    assert await load_paper(test_db, inline_scroll.id) == PAPER
+
+
+def test_no_code_reads_the_paper_off_a_scroll():
+    """`something.html_content` loads the paper wherever that line runs. Only load_paper
+    may read the column, and queries may name it as Scroll.html_content."""
+    app_dir = Path(__file__).parent.parent / "app"
+    found = [
+        f"{path.relative_to(app_dir)}:{node.lineno}"
+        for path in sorted(app_dir.rglob("*.py"))
+        if path.name != "papers.py"
+        for node in ast.walk(ast.parse(path.read_text()))
+        if isinstance(node, ast.Attribute)
+        and node.attr == "html_content"
+        and not (isinstance(node.value, ast.Name) and node.value.id == "Scroll")
+    ]
+
+    assert found == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/scroll/{hash}/paper",
+        "/2026/egress-test/paper",
+        "/scroll/{hash}/download",
+        "/scroll/{hash}/raw",
+        "/api/v1/scrolls/{hash}/content",
+        "/api/v1/scrolls/{hash}/content?format=text",
+    ],
+)
+async def test_a_request_that_sends_the_paper_reads_it_once_and_alone(
+    client, test_db, inline_scroll, path
+):
+    with statements_returning_the_paper(test_db) as returned:
+        resp = await client.get(path.format(hash=inline_scroll.url_hash))
+
+    assert resp.status_code == 200
+    assert returned == [["html_content"]]
+
+
+@pytest.mark.asyncio
+async def test_search_lists_a_scroll_without_reading_its_paper(client, test_db, inline_scroll):
+    with statements_returning_the_paper(test_db) as returned:
+        resp = await client.get("/search", params={"q": "Egress"})
+
+    assert resp.status_code == 200
+    assert 'href="/2026/egress-test"' in resp.text
+    assert returned == []
+
+
+@pytest.mark.asyncio
+async def test_search_finds_words_that_occur_only_in_the_paper(client, test_db, inline_scroll):
+    with statements_returning_the_paper(test_db) as returned:
+        resp = await client.get("/search", params={"q": MARKER})
+
+    assert resp.status_code == 200
+    assert 'href="/2026/egress-test"' in resp.text
+    assert returned == []
+
+
+@pytest.mark.asyncio
+async def test_owner_export_with_content_reads_each_paper_alone(
+    authenticated_client, test_db, inline_scroll
+):
+    with statements_returning_the_paper(test_db) as returned:
+        resp = await authenticated_client.post(
+            "/export-data", data={"format": "json", "include_content": "true"}
+        )
+
+    assert resp.status_code == 200
+    assert [paper["html_content"] for paper in resp.json()] == [PAPER]
+    assert returned == [["html_content"]]
+
+
+@pytest.mark.asyncio
+async def test_owner_export_without_content_does_not_read_the_paper(
+    authenticated_client, test_db, inline_scroll
+):
+    with statements_returning_the_paper(test_db) as returned:
+        resp = await authenticated_client.post(
+            "/export-data", data={"format": "json", "include_content": "false"}
+        )
+
+    assert resp.status_code == 200
+    assert "html_content" not in resp.json()[0]
+    assert returned == []
 
 
 @pytest.mark.asyncio

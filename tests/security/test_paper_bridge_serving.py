@@ -9,6 +9,7 @@ bridge reaches readers.
 import pytest
 
 from app.paper_bridge import BRIDGE_SCRIPT, paper_etag
+from app.papers import load_paper
 from tests.security.test_groundwork_headers import (  # noqa: F401
     ARCHIVE_FILES,
     CONTENT_HASH,
@@ -31,13 +32,15 @@ async def _year_slug(db, scroll):
 
 
 class TestInlinePaper:
-    async def test_hash_paper_url_has_bridge(self, raw_client, inline_scroll):
+    async def test_hash_paper_url_has_bridge(self, raw_client, inline_scroll, test_db):
         response = await raw_client.get(f"/scroll/{inline_scroll.url_hash}/paper")
-        assert response.content == BRIDGE_SCRIPT + inline_scroll.html_content.encode()
+        paper = await load_paper(test_db, inline_scroll.id)
+        assert response.content == BRIDGE_SCRIPT + paper.encode()
 
-    async def test_hash_paper_url_with_slash_has_bridge(self, raw_client, inline_scroll):
+    async def test_hash_paper_url_with_slash_has_bridge(self, raw_client, inline_scroll, test_db):
         response = await raw_client.get(f"/scroll/{inline_scroll.url_hash}/paper/")
-        assert response.content == BRIDGE_SCRIPT + inline_scroll.html_content.encode()
+        paper = await load_paper(test_db, inline_scroll.id)
+        assert response.content == BRIDGE_SCRIPT + paper.encode()
 
     async def test_year_slug_paper_urls_have_bridge(self, raw_client, inline_scroll, test_db):
         year, slug = await _year_slug(test_db, inline_scroll)

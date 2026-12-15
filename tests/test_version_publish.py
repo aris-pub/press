@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.session import create_session, get_session
 from app.models.scroll import Scroll, Subject
 from app.models.user import User
+from app.papers import load_paper
 from app.storage.content_processing import generate_permanent_url
 from app.utils.slug import generate_unique_slug
 
@@ -416,7 +417,9 @@ class TestDuplicateContentHandling:
                 "confirm_rights": "true",
                 "action": "publish",
             },
-            files={"file": ("paper.html", v1.html_content.encode(), "text/html")},
+            files={
+                "file": ("paper.html", (await load_paper(test_db, v1.id)).encode(), "text/html")
+            },
             follow_redirects=False,
         )
         # Should succeed (redirect to preview) rather than 422 error
@@ -445,7 +448,9 @@ class TestDuplicateContentHandling:
                 "confirm_rights": "true",
                 "action": "publish",
             },
-            files={"file": ("paper.html", v1.html_content.encode(), "text/html")},
+            files={
+                "file": ("paper.html", (await load_paper(test_db, v1.id)).encode(), "text/html")
+            },
             follow_redirects=False,
         )
         assert resp.status_code == 303
@@ -487,7 +492,9 @@ class TestDuplicateContentHandling:
                 "confirm_rights": "true",
                 "action": "publish",
             },
-            files={"file": ("paper.html", v1.html_content.encode(), "text/html")},
+            files={
+                "file": ("paper.html", (await load_paper(test_db, v1.id)).encode(), "text/html")
+            },
             follow_redirects=False,
         )
         # Should be rejected (422 with error message)
@@ -729,6 +736,11 @@ class TestMetadataOnlyRevision:
         )
         # Should succeed (redirect to preview) -- not 422 "HTML file is required"
         assert resp.status_code == 303
+
+        result = await test_db.execute(select(Scroll).where(Scroll.title == "Updated Title Only"))
+        v2 = result.scalar_one()
+        assert v2.id != v1.id
+        assert await load_paper(test_db, v2.id) == await load_paper(test_db, v1.id)
 
     async def test_revision_without_file_and_no_revises_still_requires_file(
         self, authenticated_client, test_user, test_subject, test_db
