@@ -80,6 +80,9 @@
   }
   </script>
 
+  {% if is_example(scroll) %}
+  <meta name="robots" content="noindex">
+  {% endif %}
   <!-- Google Scholar Meta Tags -->
   {{ google_scholar_meta(scroll, base_url) }}
 

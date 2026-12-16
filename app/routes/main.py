@@ -16,6 +16,7 @@ from sqlalchemy.orm import load_only, selectinload
 
 from app.auth.session import get_current_user_from_session
 from app.database import get_db
+from app.examples import EXAMPLE_PATHS, EXAMPLE_SCROLLS
 from app.logging_config import get_logger, log_error, log_request
 from app.models.scroll import Scroll, Subject
 from app.papers import load_paper
@@ -29,46 +30,6 @@ _SEARCH_RESULT_COLUMNS = ", ".join(
     f"p.{column.name}" for column in Scroll.__table__.columns if column.name != "html_content"
 )
 
-# Curated "Example scrolls" band shown under the hero. This is an editorial list,
-# not a DB query: each entry previews the scroll's real content (a live figure,
-# its code, or its typeset math) via a captured static image. Driving it from a
-# fixed list means the band renders identically in every environment, including
-# preview deploys where the large example HTML is skipped by the seed size cap.
-# The first entry renders as the wide lead card. Links point to the live scrolls.
-EXAMPLE_SCROLLS = [
-    {
-        "title": "Damped Harmonic Oscillators: Three Characteristic Regimes",
-        "authors": "Dr. Henry Jekyll, Elizabeth Bennet",
-        "href": "/2026/example-damped-harmonic-oscillators-three-characteristic",
-        "image": "damped.png",
-        "hint": "Drag the damping and watch both plots respond",
-        "is_lead": True,
-    },
-    {
-        "title": "Interactive Analysis of the Iris Dataset",
-        "authors": "Sherlock Holmes, Alice Liddell",
-        "href": "/2026/example-interactive-analysis-iris-dataset",
-        "image": "iris.png",
-        "hint": "Hover and zoom the points",
-        "is_lead": False,
-    },
-    {
-        "title": "Graph Traversal Algorithms: BFS and DFS",
-        "authors": "Dorothy Gale, Huckleberry Finn",
-        "href": "/2026/example-graph-traversal-algorithms-bfs-dfs",
-        "image": "graph_traversal.png",
-        "hint": "Read the BFS and DFS code",
-        "is_lead": False,
-    },
-    {
-        "title": "The Spectral Theorem for Symmetric Matrices",
-        "authors": "Dr. Victor Frankenstein, Captain Nemo",
-        "href": "/2026/example-spectral-theorem-symmetric-matrices",
-        "image": "spectral.png",
-        "hint": "Read the proof",
-        "is_lead": False,
-    },
-]
 
 # Titles featured in the band. They are kept out of the recent grid so they do not
 # appear twice, unless they are the only scrolls that exist (a fresh instance or the
@@ -336,7 +297,9 @@ async def sitemap_xml(db: AsyncSession = Depends(get_db)):
         else:
             canonical = f"https://scroll.press/scroll/{url_hash}"
 
-        if canonical in seen_canonical:
+        if canonical in seen_canonical or (
+            canonical.removeprefix("https://scroll.press") in EXAMPLE_PATHS
+        ):
             continue
         seen_canonical.add(canonical)
 
