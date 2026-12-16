@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 from fastapi import Request
 from fastapi.templating import Jinja2Templates
 
+from app.examples import is_example
 from app.security.nonce import get_nonce_from_request
 
 load_dotenv()
@@ -72,6 +73,9 @@ def paper_frame_src(scroll) -> str:
 
 
 templates.env.globals["paper_frame_src"] = paper_frame_src
+
+
+templates.env.globals["is_example"] = is_example
 
 
 def _abstract_html_filter(text, terms=()):

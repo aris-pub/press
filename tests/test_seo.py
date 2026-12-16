@@ -218,3 +218,57 @@ async def test_sitemap_falls_back_to_hash_url_without_year_slug(
     response = await client.get("/sitemap.xml")
     assert response.status_code == 200
     assert f"<loc>https://scroll.press/scroll/{url_hash}</loc>" in response.text
+
+
+async def _paper_at(test_db, test_user, test_subject, slug, title):
+    from tests.conftest import create_content_addressable_scroll
+
+    scroll = await create_content_addressable_scroll(
+        test_db, test_user, test_subject, title=title, html_content=f"<h1>{title}</h1>"
+    )
+    scroll.publication_year = 2026
+    scroll.slug = slug
+    await test_db.commit()
+    return scroll
+
+
+# Google Scholar includes a site only if it holds "primarily scholarly articles". The
+# example papers have made-up authors, so search engines are told to leave them out.
+EXAMPLE_SLUG = "example-damped-harmonic-oscillators-three-characteristic"
+NOINDEX = '<meta name="robots" content="noindex">'
+
+
+@pytest.mark.asyncio
+async def test_sitemap_leaves_out_example_papers(client, test_db, test_user, test_subject):
+    await _paper_at(test_db, test_user, test_subject, EXAMPLE_SLUG, "Damped Example")
+    await _paper_at(test_db, test_user, test_subject, "real-paper", "Real Paper")
+
+    response = await client.get("/sitemap.xml")
+
+    assert "<loc>https://scroll.press/2026/real-paper</loc>" in response.text
+    assert EXAMPLE_SLUG not in response.text
+
+
+@pytest.mark.asyncio
+async def test_example_paper_pages_are_not_indexed(client, test_db, test_user, test_subject):
+    example = await _paper_at(test_db, test_user, test_subject, EXAMPLE_SLUG, "Damped Example")
+
+    for path in (
+        f"/2026/{EXAMPLE_SLUG}",
+        f"/2026/{EXAMPLE_SLUG}/v1",
+        f"/scroll/{example.url_hash}",
+    ):
+        response = await client.get(path)
+        assert response.status_code == 200, path
+        assert NOINDEX in response.text, path
+
+
+@pytest.mark.asyncio
+async def test_real_paper_pages_are_indexed(client, test_db, test_user, test_subject):
+    paper = await _paper_at(test_db, test_user, test_subject, "real-paper", "Real Paper")
+
+    for path in ("/2026/real-paper", "/2026/real-paper/v1", f"/scroll/{paper.url_hash}"):
+        response = await client.get(path)
+        assert response.status_code == 200, path
+        assert 'name="robots"' not in response.text, path
+        assert 'name="citation_title"' in response.text, path
