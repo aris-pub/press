@@ -25,9 +25,11 @@ from app.templates_config import templates
 router = APIRouter()
 
 # The search query is written as SQL text, so it names the columns it returns. The paper
-# HTML is searched inside the database and is not one of them.
+# HTML and the paper's words are searched inside the database and are not among them.
 _SEARCH_RESULT_COLUMNS = ", ".join(
-    f"p.{column.name}" for column in Scroll.__table__.columns if column.name != "html_content"
+    f"p.{column.name}"
+    for column in Scroll.__table__.columns
+    if column.name not in ("html_content", "paper_text")
 )
 
 

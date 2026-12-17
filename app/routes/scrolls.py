@@ -32,7 +32,7 @@ from app.integrations.doi_service import mint_doi_safe
 from app.logging_config import get_logger, log_error, log_preview_event, log_request
 from app.models.scroll import Scroll, Subject
 from app.paper_bridge import inject_bridge, paper_etag
-from app.papers import load_paper
+from app.papers import keep_paper, load_paper
 from app.sentry_config import report_rapid_uploads, report_storage_threshold
 from app.templates_config import templates
 from app.upload import HTMLProcessor
@@ -1910,6 +1910,7 @@ async def upload_form(
 
             db.add(scroll)
 
+        await keep_paper(scroll, html_content)
         await db.commit()
         await db.refresh(scroll)
 
@@ -2145,6 +2146,8 @@ async def confirm_entry_point(
             )
             db.add(scroll)
 
+        with open(os.path.join(extracted_dir, entry_point), encoding="utf-8") as f:
+            await keep_paper(scroll, f.read())
         await db.commit()
         await db.refresh(scroll)
 
@@ -2354,6 +2357,7 @@ async def upload_html_paper(
 
         scroll.publish()
         db.add(scroll)
+        await keep_paper(scroll, processed_data["html_content"])
         await db.commit()
         await db.refresh(scroll)
 
