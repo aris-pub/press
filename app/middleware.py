@@ -5,11 +5,13 @@ from collections import defaultdict
 import re
 import time
 from typing import Callable
+from urllib.parse import urlsplit
 
 from fastapi import Request, Response
 import sentry_sdk
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from app.config import get_base_url
 from app.logging_config import get_logger
 from app.security.nonce import get_nonce_from_request
 from app.sentry_config import report_rate_limit_hit
@@ -149,6 +151,23 @@ class HTTPSRedirectMiddleware(BaseHTTPMiddleware):
         # which will add HSTS header
 
         return await call_next(request)
+
+
+class WwwRedirectMiddleware(BaseHTTPMiddleware):
+    """Send www.scroll.press to scroll.press, so search engines see one copy of each page."""
+
+    async def dispatch(self, request: Request, call_next: Callable) -> Response:
+        base = get_base_url()
+        host = request.headers.get("host", "").split(":")[0].lower()
+        if host != f"www.{urlsplit(base).hostname}":
+            return await call_next(request)
+        target = base + request.url.path
+        if request.url.query:
+            target += f"?{request.url.query}"
+        # 308 keeps the method and body of a form submission. Search engines treat
+        # both codes as a permanent move.
+        status = 301 if request.method in ("GET", "HEAD") else 308
+        return Response(status_code=status, headers={"location": target})
 
 
 # URLs that serve bytes an author uploaded (paper HTML and every archive file).

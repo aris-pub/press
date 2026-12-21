@@ -13,6 +13,7 @@
     <meta property="og:description" content="{% block og_description %}{{ self.description() }}{% endblock %}">
     <meta property="og:type" content="{% block og_type %}website{% endblock %}">
     <meta property="og:url" content="{% block og_url %}https://scroll.press{{ request.url.path }}{% endblock %}">
+    {% block canonical %}<link rel="canonical" href="{{ site_url() }}{{ request.url.path }}">{% endblock %}
     <meta property="og:site_name" content="Scroll Press">
 
     {% block og_image %}{% endblock %}

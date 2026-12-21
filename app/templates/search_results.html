@@ -1,4 +1,6 @@
 {% extends "base.html" %}
+{% block canonical %}{% endblock %}
+{% block extra_head %}<meta name="robots" content="noindex">{% endblock %}
 {% from "components/button.html" import button %}
 {% from "components/scroll_card.html" import scroll_card %}
 {% from "components/search_form.html" import search_form %}
