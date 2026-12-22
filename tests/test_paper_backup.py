@@ -6,8 +6,11 @@ backup only adds files: it never deletes or replaces a file in R2.
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import json
+import os
 from pathlib import Path
 import re
+import subprocess
 
 from botocore.exceptions import ClientError, EndpointConnectionError
 import pytest
@@ -335,7 +338,11 @@ def _step(uses: str) -> dict:
 
 
 def test_the_workflow_does_not_ask_for_file_names():
-    assert "--names" not in (ROOT / ".github/workflows/paper-backup.yml").read_text()
+    steps = _workflow()["jobs"]["back-up-papers"]["steps"]
+    commands = [step["run"] for step in steps if "backup_papers.py" in step.get("run", "")]
+
+    assert "uv run python scripts/backup_papers.py" in commands
+    assert not any("backup_papers.py --names" in command for command in commands)
 
 
 def test_two_runs_never_overlap():
@@ -352,3 +359,72 @@ def test_checkout_does_not_keep_the_job_token():
 
 def test_the_uv_action_is_pinned_to_a_commit():
     assert re.fullmatch(r"astral-sh/setup-uv@[0-9a-f]{40}", _step("astral-sh/setup-uv")["uses"])
+
+
+# The email that a failed run sends. GitHub's own emails about failed runs go unread.
+
+
+def _email_step() -> dict:
+    steps = _workflow()["jobs"]["back-up-papers"]["steps"]
+    return next(step for step in steps if "api.resend.com" in step.get("run", ""))
+
+
+def _run_email_step(tmp_path, curl_exit_code=0):
+    """Run the step's own shell script with a curl that records what it is given."""
+    sent = tmp_path / "sent"
+    curl = tmp_path / "curl"
+    curl.write_text(f'#!/bin/sh\nprintf "%s\\0" "$@" > "{sent}"\nexit {curl_exit_code}\n')
+    curl.chmod(0o755)
+    env = {
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "RESEND_API_KEY": "re_test",
+        "FROM_EMAIL": "noreply@press.example",
+        "RUN_URL": "https://github.com/aris-pub/press/actions/runs/1",
+    }
+    done = subprocess.run(
+        ["bash", "-e", "-c", _email_step()["run"]], env=env, capture_output=True, text=True
+    )
+    return done, sent.read_text().split("\0")
+
+
+def test_only_a_failed_run_sends_the_email():
+    steps = _workflow()["jobs"]["back-up-papers"]["steps"]
+
+    assert _email_step()["if"] == "failure()"
+    assert steps[-1] == _email_step()
+
+
+def test_a_copy_that_hangs_counts_as_a_failure():
+    # A job that runs out of time is cancelled, and a cancelled job sends no email. A step
+    # that runs out of time fails.
+    job = _workflow()["jobs"]["back-up-papers"]
+    copy = next(step for step in job["steps"] if "backup_papers" in step.get("run", ""))
+
+    assert copy["timeout-minutes"] < job["timeout-minutes"]
+
+
+def test_the_email_goes_to_leo_and_links_to_the_run(tmp_path):
+    done, arguments = _run_email_step(tmp_path)
+
+    assert done.returncode == 0, done.stderr
+    email = json.loads(arguments[arguments.index("--data") + 1])
+    assert email["to"] == ["leo@leotrs.com"]
+    assert email["from"] == "noreply@press.example"
+    assert "backup" in email["subject"].lower()
+    assert "https://github.com/aris-pub/press/actions/runs/1" in email["text"]
+    assert "Authorization: Bearer re_test" in arguments
+
+
+def test_an_email_that_resend_refuses_fails_the_step(tmp_path):
+    done, arguments = _run_email_step(tmp_path, curl_exit_code=22)
+
+    assert "--fail-with-body" in arguments
+    assert done.returncode != 0
+
+
+def test_the_email_step_gets_its_settings_from_github_secrets():
+    env = _email_step()["env"]
+
+    assert env["RESEND_API_KEY"] == "${{ secrets.RESEND_API_KEY }}"
+    assert env["FROM_EMAIL"] == "${{ secrets.FROM_EMAIL }}"
+    assert "github.run_id" in env["RUN_URL"]

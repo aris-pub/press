@@ -4,7 +4,7 @@
 Runs every night from .github/workflows/paper-backup.yml. Papers never change after
 upload, so the backup only adds files. It never deletes or replaces a file in R2. A file
 that is gone from Tigris stays in R2, and the run fails, because Press never deletes a
-paper file and GitHub sends an email only when a run fails.
+paper file. The workflow emails Leo about every failed run.
 
 The repository is public, so anyone can read the log of a run, and Tigris also holds the
 files of uploads that were never published. The output therefore holds counts and no file

@@ -33,6 +33,9 @@ jobs:
         run: uv sync --python 3.11
 
       - name: Copy new paper files to R2
+        # A step that runs out of time fails, and a failure sends the email below. A job
+        # that runs out of time is cancelled, which would not.
+        timeout-minutes: 50
         run: uv run python scripts/backup_papers.py
         env:
           TIGRIS_BUCKET: ${{ secrets.TIGRIS_BUCKET }}
@@ -43,3 +46,23 @@ jobs:
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+
+      - name: Email Leo about the failure
+        if: failure()
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          FROM_EMAIL: ${{ secrets.FROM_EMAIL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          email=$(jq -n --arg from "$FROM_EMAIL" --arg url "$RUN_URL" '{
+            from: $from,
+            to: ["leo@leotrs.com"],
+            subject: "Scroll Press: the paper backup failed",
+            text: "The nightly copy of paper files from Tigris to R2 failed.\n\nThe run and its error: \($url)\n\nTo see file names, run scripts/backup_papers.py with --names on your own machine."
+          }')
+          curl --silent --show-error --fail-with-body --output /dev/null \
+            --request POST https://api.resend.com/emails \
+            --header "Authorization: Bearer $RESEND_API_KEY" \
+            --header "Content-Type: application/json" \
+            --data "$email"
+          echo "Sent the failure email."
