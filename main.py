@@ -34,6 +34,7 @@ from app.middleware import (
     SecFetchSiteMiddleware,
     SecurityHeadersMiddleware,
     StaticFilesCacheMiddleware,
+    WwwRedirectMiddleware,
 )
 from app.routes import api, auth, main, orcid, scrolls
 from app.security.nonce_middleware import NonceMiddleware
@@ -146,8 +147,13 @@ rate_limit_enabled = not is_testing
 app.add_middleware(RateLimitMiddleware, enabled=rate_limit_enabled)
 
 # Requests to the content domain are mapped onto the paper routes before any other
-# middleware sees them (app/content_domain.py). Added here so only ProxyHeaders runs first.
+# middleware sees them (app/content_domain.py). Added here so that only ProxyHeaders and
+# the www redirect run first.
 app.add_middleware(ContentDomainMiddleware)
+
+# Answers requests to www.scroll.press with a redirect before anything else runs. It
+# ignores every other host, including the content domain.
+app.add_middleware(WwwRedirectMiddleware)
 
 # Trust X-Forwarded-* headers from Fly's TLS-terminating edge so request.url.scheme
 # reflects the original https scheme. Must be the outermost middleware (added last,

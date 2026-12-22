@@ -1,0 +1,68 @@
+name: Paper Backup
+
+# Copies every paper file that is new in Tigris to the backup bucket at Cloudflare R2,
+# so that Tigris never holds the only copy of a paper. See scripts/backup_papers.py.
+
+on:
+  schedule:
+    - cron: '30 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paper-backup
+  cancel-in-progress: false
+
+jobs:
+  back-up-papers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        # Pinned to a commit because the last step runs uv with the storage keys loaded.
+        uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3
+
+      - name: Install dependencies
+        run: uv sync --python 3.11
+
+      - name: Copy new paper files to R2
+        # A step that runs out of time fails, and a failure sends the email below. A job
+        # that runs out of time is cancelled, which would not.
+        timeout-minutes: 50
+        run: uv run python scripts/backup_papers.py
+        env:
+          TIGRIS_BUCKET: ${{ secrets.TIGRIS_BUCKET }}
+          TIGRIS_ENDPOINT: ${{ secrets.TIGRIS_ENDPOINT }}
+          TIGRIS_ACCESS_KEY_ID: ${{ secrets.TIGRIS_ACCESS_KEY_ID }}
+          TIGRIS_SECRET_ACCESS_KEY: ${{ secrets.TIGRIS_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+
+      - name: Email Leo about the failure
+        if: failure()
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          FROM_EMAIL: ${{ secrets.FROM_EMAIL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          email=$(jq -n --arg from "$FROM_EMAIL" --arg url "$RUN_URL" '{
+            from: $from,
+            to: ["leo@leotrs.com"],
+            subject: "Scroll Press: the paper backup failed",
+            text: "The nightly copy of paper files from Tigris to R2 failed.\n\nThe run and its error: \($url)\n\nTo see file names, run scripts/backup_papers.py with --names on your own machine."
+          }')
+          curl --silent --show-error --fail-with-body --output /dev/null \
+            --request POST https://api.resend.com/emails \
+            --header "Authorization: Bearer $RESEND_API_KEY" \
+            --header "Content-Type: application/json" \
+            --data "$email"
+          echo "Sent the failure email."
