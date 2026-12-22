@@ -119,6 +119,10 @@ class Scroll(Base):
     html_content: Mapped[str] = mapped_column(
         Text, nullable=False, deferred=True, deferred_raiseload=True
     )
+    # The words of the paper, for search. Deferred for the same reason as html_content.
+    paper_text: Mapped[Optional[str]] = mapped_column(
+        Text, nullable=True, deferred=True, deferred_raiseload=True
+    )
 
     # Storage type: 'inline' = html_content column, 'archive' = Tigris object storage
     storage_type: Mapped[str] = mapped_column(String(20), default="inline", nullable=False)
