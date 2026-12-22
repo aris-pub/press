@@ -5,6 +5,7 @@ backup only adds files: it never deletes or replaces a file in R2.
 """
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
 
@@ -165,6 +166,13 @@ async def test_stores_each_file_with_its_content_type(key, content_type):
 # Tigris also holds the files of uploads that were never published.
 
 
+def _in_thread(function, *args):
+    """Run in a thread of its own. asyncio.run clears the event loop of the thread it runs
+    in, and other tests use the main thread's loop."""
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(function, *args).result()
+
+
 @pytest.fixture
 def run_backup(monkeypatch, capsys, tmp_path):
     def run(tigris_files, r2_files=None, r2=None, args=()):
@@ -175,14 +183,14 @@ def run_backup(monkeypatch, capsys, tmp_path):
                 await r2.put(key, data)
             return await _tigris(tigris_files)
 
-        tigris = asyncio.run(fill())
+        tigris = _in_thread(asyncio.run, fill())
         summary = tmp_path / "summary.md"
         summary.write_text("")
         monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
         monkeypatch.setattr(backup_papers, "storages_from_environment", lambda: (tigris, r2))
         failure = None
         try:
-            backup_papers.main(list(args))
+            _in_thread(backup_papers.main, list(args))
         except SystemExit as stopped:
             failure = stopped.code
         printed = capsys.readouterr()
@@ -222,7 +230,7 @@ def test_new_files_are_still_copied_when_another_file_is_gone(run_backup):
     failure, _, _ = run_backup(PAPER, r2_files=OLD, r2=r2)
 
     assert failure
-    assert set(asyncio.run(r2.list_prefix(""))) == set(PAPER) | set(OLD)
+    assert set(_in_thread(asyncio.run, r2.list_prefix(""))) == set(PAPER) | set(OLD)
 
 
 def test_the_log_and_the_summary_never_name_a_file(run_backup):
