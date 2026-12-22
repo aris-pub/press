@@ -59,8 +59,12 @@ async def copy_papers(db: AsyncSession, storage: StorageBackend) -> CopyResult:
                 raise CopyError(f"The Tigris copy {key} differs from the database")
             result.files_copied.append(key)
         if words is None:
+            # The paper itself does not change, so the time of its last change must not
+            # either: the sitemap gives that time to search engines.
             await db.execute(
-                update(Scroll).where(Scroll.id == scroll_id).values(paper_text=paper_text(html))
+                update(Scroll)
+                .where(Scroll.id == scroll_id)
+                .values(paper_text=paper_text(html), updated_at=Scroll.updated_at)
             )
             await db.commit()
             result.texts_added += 1

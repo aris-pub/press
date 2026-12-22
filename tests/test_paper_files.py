@@ -234,6 +234,19 @@ async def test_copy_saves_only_the_words_of_an_archive_paper(test_db, test_user,
     assert stored == "Archive words."
 
 
+async def test_copy_keeps_the_time_of_the_papers_last_change(test_db, test_user, test_subject):
+    # The sitemap gives search engines this time as the paper's last change.
+    paper = await _earlier_paper(test_db, test_user, test_subject, "<p>Words.</p>")
+    paper_id = paper.id
+    changed = select(Scroll.updated_at).where(Scroll.id == paper_id)
+    before = await test_db.scalar(changed)
+
+    result = await copy_papers(test_db, RecordingStorage())
+
+    assert result.texts_added == 1
+    assert await test_db.scalar(changed) == before
+
+
 async def test_copy_leaves_an_existing_tigris_file_alone(test_db, test_user, test_subject):
     html = "<p>Already in Tigris.</p>"
     paper = await _earlier_paper(test_db, test_user, test_subject, html)
