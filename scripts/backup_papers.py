@@ -3,9 +3,15 @@
 
 Runs every night from .github/workflows/paper-backup.yml. Papers never change after
 upload, so the backup only adds files. It never deletes or replaces a file in R2. A file
-that is gone from Tigris stays in R2 and is listed in the run's output.
+that is gone from Tigris stays in R2, and the run fails, because Press never deletes a
+paper file and GitHub sends an email only when a run fails.
+
+The repository is public, so anyone can read the log of a run, and Tigris also holds the
+files of uploads that were never published. The output therefore holds counts and no file
+names. To see the names, run the script on your own machine with --names.
 """
 
+import argparse
 import asyncio
 from dataclasses import dataclass, field
 import hashlib
@@ -31,7 +37,7 @@ REQUIRED_SETTINGS = (
 
 
 class BackupError(Exception):
-    pass
+    """A copy in R2 differs from the file in Tigris. Holds the file's key."""
 
 
 @dataclass
@@ -55,7 +61,7 @@ async def back_up(tigris: StorageBackend, r2: StorageBackend) -> BackupResult:
         await r2.put(key, data, content_type=_content_type(key))
         stored = await r2.get(key)
         if hashlib.sha256(stored).digest() != hashlib.sha256(data).digest():
-            raise BackupError(f"The backup of {key} differs from the file in Tigris")
+            raise BackupError(key)
         result.copied.append(key)
 
     return result
@@ -78,22 +84,38 @@ def storages_from_environment() -> tuple[TigrisStorage, TigrisStorage]:
     return bucket("TIGRIS"), bucket("R2")
 
 
-def main() -> None:
-    tigris, r2 = storages_from_environment()
-    result = asyncio.run(back_up(tigris, r2))
+def _count(files: list[str]) -> str:
+    return "1 file" if len(files) == 1 else f"{len(files)} files"
 
-    lines = [f"Copied {len(result.copied)} new files to R2."]
-    lines += [f"- {key}" for key in result.copied]
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Copy new paper files from Tigris to R2.")
+    parser.add_argument("--names", action="store_true", help="print the names of the files")
+    names = parser.parse_args(argv).names
+
+    tigris, r2 = storages_from_environment()
+    try:
+        result = asyncio.run(back_up(tigris, r2))
+    except BackupError as error:
+        sys.exit("A copy in R2 differs from the file in Tigris" + (f": {error}" if names else "."))
+
+    report = [f"Copied {len(result.copied)} new files to R2."]
     if result.missing_from_tigris:
-        lines.append(f"{len(result.missing_from_tigris)} files are in R2 but no longer in Tigris:")
-        lines += [f"- {key}" for key in result.missing_from_tigris]
-    report = "\n".join(lines)
-    print(report)
+        report.append(f"{_count(result.missing_from_tigris)} in R2 but no longer in Tigris.")
+    print("\n".join(report))
+    if names:
+        for key in result.copied:
+            print(f"copied: {key}")
+        for key in result.missing_from_tigris:
+            print(f"no longer in Tigris: {key}")
 
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a") as f:
-            f.write(report + "\n")
+            f.write("\n\n".join(report) + "\n")
+
+    if result.missing_from_tigris:
+        sys.exit("Files are missing from Tigris. Run this script with --names to see which.")
 
 
 if __name__ == "__main__":

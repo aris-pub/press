@@ -4,12 +4,15 @@ Tigris must not hold the only copy of a paper. Papers never change after upload,
 backup only adds files: it never deletes or replaces a file in R2.
 """
 
+import asyncio
 from pathlib import Path
+import re
 
 import pytest
 import yaml
 
 from app.storage.memory import InMemoryStorage
+from scripts import backup_papers
 from scripts.backup_papers import (
     REQUIRED_SETTINGS,
     BackupError,
@@ -158,6 +161,93 @@ async def test_stores_each_file_with_its_content_type(key, content_type):
     assert r2.writes == [(key, content_type)]
 
 
+# What a run prints. The repository is public, so anyone can read the log of a run, and
+# Tigris also holds the files of uploads that were never published.
+
+
+@pytest.fixture
+def run_backup(monkeypatch, capsys, tmp_path):
+    def run(tigris_files, r2_files=None, r2=None, args=()):
+        r2 = r2 or RecordingStorage()
+
+        async def fill():
+            for key, data in (r2_files or {}).items():
+                await r2.put(key, data)
+            return await _tigris(tigris_files)
+
+        tigris = asyncio.run(fill())
+        summary = tmp_path / "summary.md"
+        summary.write_text("")
+        monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+        monkeypatch.setattr(backup_papers, "storages_from_environment", lambda: (tigris, r2))
+        failure = None
+        try:
+            backup_papers.main(list(args))
+        except SystemExit as stopped:
+            failure = stopped.code
+        printed = capsys.readouterr()
+        return failure, printed.out + printed.err + str(failure or ""), summary.read_text()
+
+    return run
+
+
+OLD = {"scrolls/old/smith-crispr-draft.html": b"old"}
+
+
+def test_a_run_that_only_adds_files_succeeds_and_prints_the_count(run_backup):
+    failure, log, summary = run_backup(PAPER)
+
+    assert not failure
+    assert "Copied 3 new files" in log
+    assert "Copied 3 new files" in summary
+
+
+def test_a_run_fails_when_a_backed_up_file_is_gone_from_tigris(run_backup):
+    failure, log, summary = run_backup(PAPER, r2_files=OLD)
+
+    assert failure
+    assert "1 file" in log and "no longer in Tigris" in log
+    assert "no longer in Tigris" in summary
+
+
+def test_a_run_fails_when_the_tigris_bucket_is_empty(run_backup):
+    failure, _, _ = run_backup({}, r2_files=PAPER)
+
+    assert failure
+
+
+def test_new_files_are_still_copied_when_another_file_is_gone(run_backup):
+    r2 = RecordingStorage()
+
+    failure, _, _ = run_backup(PAPER, r2_files=OLD, r2=r2)
+
+    assert failure
+    assert set(asyncio.run(r2.list_prefix(""))) == set(PAPER) | set(OLD)
+
+
+def test_the_log_and_the_summary_never_name_a_file(run_backup):
+    _, log, summary = run_backup(PAPER, r2_files=OLD)
+
+    assert "scrolls/" not in log + summary
+    assert "smith-crispr-draft" not in log + summary
+
+
+def test_a_copy_that_differs_fails_the_run_without_naming_the_file(run_backup):
+    failure, log, summary = run_backup(PAPER, r2=CorruptingStorage())
+
+    assert failure
+    assert "differs" in log
+    assert "scrolls/" not in log + summary
+
+
+def test_names_are_printed_on_request_but_never_in_the_summary(run_backup):
+    _, log, summary = run_backup(PAPER, r2_files=OLD, args=["--names"])
+
+    assert "scrolls/aaa/figs/plot.png" in log
+    assert "scrolls/old/smith-crispr-draft.html" in log
+    assert "scrolls/" not in summary
+
+
 def test_names_every_missing_setting_without_showing_any_value(monkeypatch, capsys):
     for name in REQUIRED_SETTINGS:
         monkeypatch.delenv(name, raising=False)
@@ -184,3 +274,32 @@ def test_runs_every_night_with_the_settings_from_github_secrets():
     run = next(step for step in steps if "backup_papers" in step.get("run", ""))
     for name in REQUIRED_SETTINGS:
         assert run["env"][name] == "${{ secrets.%s }}" % name
+
+
+def _workflow():
+    return yaml.safe_load((ROOT / ".github/workflows/paper-backup.yml").read_text())
+
+
+def _step(uses: str) -> dict:
+    steps = [step for job in _workflow()["jobs"].values() for step in job["steps"]]
+    return next(step for step in steps if step.get("uses", "").startswith(uses))
+
+
+def test_the_workflow_does_not_ask_for_file_names():
+    assert "--names" not in (ROOT / ".github/workflows/paper-backup.yml").read_text()
+
+
+def test_two_runs_never_overlap():
+    concurrency = _workflow()["concurrency"]
+
+    assert concurrency["group"]
+    # A run that is copying files is never stopped halfway.
+    assert concurrency["cancel-in-progress"] is False
+
+
+def test_checkout_does_not_keep_the_job_token():
+    assert _step("actions/checkout")["with"]["persist-credentials"] is False
+
+
+def test_the_uv_action_is_pinned_to_a_commit():
+    assert re.fullmatch(r"astral-sh/setup-uv@[0-9a-f]{40}", _step("astral-sh/setup-uv")["uses"])
