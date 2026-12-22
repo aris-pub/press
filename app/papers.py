@@ -56,13 +56,16 @@ async def keep_paper(scroll: Scroll, html: str) -> None:
     Call before the scroll is committed, so that a failed write to Tigris stops the
     upload instead of leaving a scroll with no paper file. Archive papers already have
     their files in Tigris.
+
+    The scroll must be a preview or a new scroll, never a published one. Its key can then
+    hold only its own file or one left by a cancelled preview. The content hash ignores
+    line endings, so that file can differ from this upload and is replaced.
     """
     from app.storage import get_storage
 
     scroll.paper_text = paper_text(html)
     if scroll.storage_type == "archive":
         return
-    storage = get_storage()
-    key = paper_file_key(scroll.content_hash)
-    if not await storage.exists(key):
-        await storage.put(key, html.encode("utf-8"), content_type="text/html")
+    await get_storage().put(
+        paper_file_key(scroll.content_hash), html.encode("utf-8"), content_type="text/html"
+    )
