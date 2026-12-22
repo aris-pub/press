@@ -21,6 +21,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from botocore.exceptions import ClientError  # noqa: E402
+
 from app.storage.backend import StorageBackend  # noqa: E402
 from app.storage.tigris import TigrisStorage  # noqa: E402
 
@@ -98,6 +100,14 @@ def main(argv: list[str] | None = None) -> None:
         result = asyncio.run(back_up(tigris, r2))
     except BackupError as error:
         sys.exit("A copy in R2 differs from the file in Tigris" + (f": {error}" if names else "."))
+    except Exception as error:
+        # The message of a storage error can hold the address of the file.
+        if names:
+            raise
+        reason = type(error).__name__
+        if isinstance(error, ClientError):
+            reason += f" {error.response['Error']['Code']}"
+        sys.exit(f"The backup stopped: {reason}. Run this script with --names to see the details.")
 
     report = [f"Copied {len(result.copied)} new files to R2."]
     if result.missing_from_tigris:

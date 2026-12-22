@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
 
+from botocore.exceptions import ClientError, EndpointConnectionError
 import pytest
 import yaml
 
@@ -246,6 +247,46 @@ def test_a_copy_that_differs_fails_the_run_without_naming_the_file(run_backup):
     assert failure
     assert "differs" in log
     assert "scrolls/" not in log + summary
+
+
+class BrokenStorage(RecordingStorage):
+    """Fails on every write, with the error that make_error returns for the file."""
+
+    def __init__(self, make_error) -> None:
+        super().__init__()
+        self.make_error = make_error
+
+    async def put(self, key, data, content_type="application/octet-stream"):
+        raise self.make_error(key)
+
+
+def _connection_lost(key):
+    return EndpointConnectionError(endpoint_url=f"https://bucket.r2.example/{key}")
+
+
+def _refused(key):
+    return ClientError({"Error": {"Code": "AccessDenied", "Message": key}}, "PutObject")
+
+
+@pytest.mark.parametrize(
+    "make_error, reason",
+    [
+        (_connection_lost, "EndpointConnectionError"),
+        (_refused, "AccessDenied"),
+        (KeyError, "KeyError"),
+    ],
+)
+def test_a_storage_error_fails_the_run_without_naming_the_file(run_backup, make_error, reason):
+    failure, log, summary = run_backup(PAPER, r2=BrokenStorage(make_error))
+
+    assert failure
+    assert reason in log
+    assert "scrolls/" not in log + summary
+
+
+def test_a_storage_error_is_shown_in_full_on_request(run_backup):
+    with pytest.raises(EndpointConnectionError, match="scrolls/aaa/figs/plot.png"):
+        run_backup(PAPER, r2=BrokenStorage(_connection_lost), args=["--names"])
 
 
 def test_names_are_printed_on_request_but_never_in_the_summary(run_backup):
