@@ -2086,39 +2086,40 @@ async def confirm_entry_point(
         url_hash = pending["url_hash"]
         content_hash = pending["content_hash"]
 
+        # Refuse a duplicate before storing any file. The content hash is the folder of the
+        # files in Tigris and ignores line endings, so storing first would write other
+        # bytes into the folder of the paper that is already there.
+        existing = await db.execute(select(Scroll).where(Scroll.url_hash == url_hash))
+        existing_scroll = existing.scalar_one_or_none()
+        if existing_scroll and existing_scroll.status == "published":
+            scroll_link = f"{get_base_url()}/scroll/{existing_scroll.url_hash}"
+            raise ValueError(
+                f"This content has already been published. "
+                f'<a href="{scroll_link}" target="_blank">View existing scroll</a>.'
+            )
+        if existing_scroll and (
+            existing_scroll.user_id != current_user.id or existing_scroll.status != "preview"
+        ):
+            raise ValueError("A preview with identical content already exists.")
+
         # Store files in Tigris BEFORE DB commit so failures don't leave orphaned records
         storage = get_storage()
         await store_archive_files(storage, extracted_dir, content_hash)
 
-        # Check for duplicate content
-        existing = await db.execute(select(Scroll).where(Scroll.url_hash == url_hash))
-        existing_scroll = existing.scalar_one_or_none()
-
         if existing_scroll:
-            if existing_scroll.status == "published":
-                scroll_link = f"{get_base_url()}/scroll/{existing_scroll.url_hash}"
-                raise ValueError(
-                    f"This content has already been published. "
-                    f'<a href="{scroll_link}" target="_blank">View existing scroll</a>.'
-                )
-            elif (
-                existing_scroll.user_id == current_user.id and existing_scroll.status == "preview"
-            ):
-                existing_scroll.title = title
-                existing_scroll.authors = authors
-                existing_scroll.uploader_author = uploader_author_name
-                existing_scroll.subject_id = subject.id
-                existing_scroll.abstract = abstract
-                existing_scroll.keywords = keyword_list
-                existing_scroll.license = license_val
-                existing_scroll.entry_point = entry_point
-                existing_scroll.archive_manifest = pending["manifest"]
-                existing_scroll.storage_type = "archive"
-                await db.commit()
-                await db.refresh(existing_scroll)
-                scroll = existing_scroll
-            else:
-                raise ValueError("A preview with identical content already exists.")
+            existing_scroll.title = title
+            existing_scroll.authors = authors
+            existing_scroll.uploader_author = uploader_author_name
+            existing_scroll.subject_id = subject.id
+            existing_scroll.abstract = abstract
+            existing_scroll.keywords = keyword_list
+            existing_scroll.license = license_val
+            existing_scroll.entry_point = entry_point
+            existing_scroll.archive_manifest = pending["manifest"]
+            existing_scroll.storage_type = "archive"
+            await db.commit()
+            await db.refresh(existing_scroll)
+            scroll = existing_scroll
         else:
             # Read entry point HTML for inline preview rendering
             entry_point_path = os.path.join(extracted_dir, entry_point)
